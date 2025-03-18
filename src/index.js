@@ -158,7 +158,7 @@ class Counter extends SMVBase {
       filename,
     ], { detached: true });
 
-    console.log('Generating video...');
+    console.log('Rendering frames...');
     let rendering = true;
     process.on('SIGINT', () => rendering = false);
     const startTime = Date.now();
@@ -183,7 +183,36 @@ class Counter extends SMVBase {
     }
     if (!renderProgress.complete) renderProgress.terminate();
 
-    ffmpeg.stderr.on('end', () => console.log(`Completed. Saved to '${filename}'`));
+    console.log('Generating video...');
+     const startTime2 = Date.now();
+     const generateProgress = new ProgressBar(barFormat, { total: renderedFrames, stream: process.stdout });
+     let lastFrames;
+     ffmpeg.stderr.pipe(new Writable({
+       write(chunk, encoding, callback) {
+         const msg = chunk.toString();
+         if (msg.startsWith('frame')) {
+           const captures = /^frame=\s*(\d+)/.exec(msg);
+           if (captures) {
+             const frames = lastFrames = Number(captures[1]);
+             const percent = Math.floor(frames / renderedFrames * 1e4) / 1e2;
+             generateProgress.update(percent / 100, {
+               pct: percent.toFixed(2),
+               time: formatTime(Date.now() - startTime2),
+             });
+           }
+         }
+         callback();
+       },
+     }));
+     ffmpeg.stderr.on('end', () => {
+       if (lastFrames != renderedFrames) {
+         generateProgress.update(1, {
+           pct: '100.00',
+           time: formatTime(Date.now() - startTime2),
+         });
+       }
+       console.log(`Completed. Saved to '${filename}'`);
+     });
     ffmpeg.stdin.end();
   }
 }

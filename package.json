@@ -14,7 +14,7 @@
     "render": "node --max-old-space-size=4096 ./src/cli/bin.js"
   },
   "dependencies": {
-    "canvas": "^2.11.2",
+    "canvas": "^3.0.1",
     "progress": "^2.0.3"
   }
 }
