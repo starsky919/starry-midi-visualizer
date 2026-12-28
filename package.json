@@ -1,9 +1,9 @@
 {
   "name": "starry-midi-visualizer",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": "starsky919",
   "repository": "https://github.com/starsky919/starry-midi-visualizer",
-  "license": "GPL-3.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "main": "./src/index.js",
   "bin": {
