@@ -77,7 +77,37 @@ yarn add starry-midi-visualizer
 若不提供参数，程序将会扫描并列出当前目录下的所有 .mid 文件以供选择。
 
 ```
+Usage:
+  smv [options] [arguments]
 
+Options:
+  -h, --help                 print help (this message)
+  -v, --version              print version
+  -r, --resolution <value>   output video resolution (default: 1920x1080)
+  -f, --framerate <fps>      output video framerate (default: 60)
+  --crf <value>              ffmpeg crf (default: 16)
+  -o, --output <path>        output video file (default: <filename>.mp4)
+  -b, --bgcolor <hex>        background color (default: 0x000000)
+  -k, --keyh <pixels>        keyboard height (default: 156)
+  -l, --line <hex>           shows a colored line on keyboard
+  -c, --colormode <mode>     note color based on 'channel' or 'track' (default: channel)
+  --border                   apply borders to notes
+  --highlight                highlight active notes on keyboard
+  -s, --notespeed <ratio>    pixPerTick = vHeight / 2 / TPQN * <ratio> (default: 1)
+  -t, --starttime <seconds>  set the start time offset (default: -1)
+  -d, --duration <seconds>   set the cut duration
+  --counter                  show built-in counter overlay
+  --font <name>              counter font family (default: monospace)
+  --fontfile <path>          counter font file path
+  --fontsize <pixels>        counter font size (default: 60)
+  --txcolor <hex>            counter text color (default: 0xFFFFFF)
+  --bdwidth <pixels>         counter text border width (default: 2)
+  --bdcolor <hex>            counter text border color (default: 0x000000)
+
+Examples:
+  smv song.mid
+  smv -r 2560x1440 -k 208 -s 1.5
+  smv song.mid -b 0xC0C0C0 --border --highlight --counter -o ../Videos/song.mp4
 ```
 
 ### 设置内存限制
