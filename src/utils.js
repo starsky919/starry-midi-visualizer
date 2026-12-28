@@ -1,95 +1,119 @@
+// Copyright 2026 StarSky919
+// SPDX-License-Identifier: GPL-3.0-only
+
 export function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, 0));
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-export function decToHex(dec) {
-  return ('0' + dec.toString(16)).slice(-2);
-}
-
-export function hexToDec(hex) {
-  return parseInt(hex, 16);
-}
-
-export function decToBin(decnum) {
-  const arr = [];
-  const arr2 = [];
-  while (decnum > 0) {
-    arr.push(decnum % 2);
-    decnum = Math.floor(decnum / 2);
+export class ByteReader {
+  constructor(buf) {
+    this.buf = buf;
+    this.pos = 0;
   }
-  while (arr.length > 0) {
-    arr2.push(arr.pop());
+
+  get remaining() {
+    return this.buf.length - this.pos;
   }
-  return arr2.join('');
-}
 
-export function binToHex(bin) {
-  return decToHex(parseInt(bin, 2));
-}
-
-export function bytesToHex(byteArray) {
-  const hex = [];
-  byteArray.forEach(byte => {
-    hex.push(decToHex(byte));
-  });
-  return hex.join('');
-}
-
-export function bytesToDec(byteArray) {
-  return hexToDec(bytesToHex(byteArray));
-}
-
-export function bytesToString(byteArray) {
-  if (!byteArray.forEach) {
-    return String.fromCharCode(byteArray);
+  unread() {
+    if (this.pos <= 0) return false;
+    this.pos--;
+    return true;
   }
-  let str = [];
-  byteArray.forEach(byte => {
-    str.push(String.fromCharCode(byte));
-  });
-  return str.join('');
-}
 
-export function readVLQ(byteArray) {
-  let [result, pointer] = [0, 0], buffer;
-  do {
-    buffer = byteArray[pointer++];
-    result = (result << 7) + (buffer & 0x7F);
-  } while (buffer & 0x80);
-  return {
-    length: pointer,
-    value: result,
-  };
-}
-
-export function search(array, value, prop) {
-  let beginning = 0;
-  const len = array.length;
-  let end = len;
-  if (len > 0 && array[len - 1][prop] <= value) {
-    return len - 1;
+  seekStart(offset) {
+    if (offset < 0 || offset > this.buf.length) return false;
+    this.pos = offset;
+    return true;
   }
-  while (beginning < end) {
-    let midPoint = Math.floor(beginning + (end - beginning) / 2);
-    const event = array[midPoint];
-    const nextEvent = array[midPoint + 1];
-    if (event[prop] === value) {
-      for (let i = midPoint; i < array.length; i++) {
-        const testEvent = array[i];
-        if (testEvent[prop] === value) {
-          midPoint = i;
-        }
-      }
-      return midPoint;
-    } else if (event[prop] < value && nextEvent[prop] > value) {
-      return midPoint;
-    } else if (event[prop] > value) {
-      end = midPoint;
-    } else if (event[prop] < value) {
-      beginning = midPoint + 1;
+
+  discard(n) {
+    if (n < 0 || this.pos + n > this.buf.length) return false;
+    this.pos += n;
+    return true;
+  }
+
+  readUint8() {
+    if (this.pos >= this.buf.length) return -1;
+    return this.buf[this.pos++];
+  }
+
+  readUint16() {
+    if (this.pos + 2 > this.buf.length) return -1;
+    const v = (this.buf[this.pos] << 8) | this.buf[this.pos + 1];
+    this.pos += 2;
+    return v >>> 0;
+  }
+
+  readUint24() {
+    if (this.pos + 3 > this.buf.length) return -1;
+    const v = (this.buf[this.pos] << 16) | (this.buf[this.pos + 1] << 8) | this.buf[this.pos + 2];
+    this.pos += 3;
+    return v >>> 0;
+  }
+
+  readUint32() {
+    if (this.pos + 4 > this.buf.length) return -1;
+    const v = (
+      (this.buf[this.pos] * 0x1000000) +
+      ((this.buf[this.pos + 1] << 16) | (this.buf[this.pos + 2] << 8) | this.buf[this.pos + 3])
+    );
+    this.pos += 4;
+    return v;
+  }
+
+  readString(len) {
+    if (this.pos + len > this.buf.length) return null;
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      out += String.fromCharCode(this.buf[this.pos + i]);
     }
+    this.pos += len;
+    return out;
   }
-  return -1;
+
+  readVLQ() {
+    let result = 0;
+    for (let i = 0; i < 4; i++) {
+      if (this.pos >= this.buf.length) return -1;
+      const b = this.buf[this.pos++];
+      result = (result << 7) | (b & 0x7F);
+      if ((b & 0x80) === 0) return result >>> 0;
+    }
+    return -1;
+  }
+}
+
+export class RingQueue {
+  constructor(capacity = 64) {
+    this.buf = new Uint32Array(capacity);
+    this.head = 0;
+    this.tail = 0;
+    this.len = 0;
+  }
+
+  push(val) {
+    if (this.len === this.buf.length) {
+      const next = new Uint32Array(this.buf.length * 2);
+      const first = this.buf.length - this.head;
+      next.set(this.buf.subarray(this.head), 0);
+      next.set(this.buf.subarray(0, this.head), first);
+      this.buf = next;
+      this.head = 0;
+      this.tail = this.len;
+    }
+    this.buf[this.tail] = val;
+    this.tail = (this.tail + 1) % this.buf.length;
+    this.len++;
+  }
+
+  pop() {
+    if (this.len === 0) return -1;
+    const val = this.buf[this.head];
+    this.head = (this.head + 1) % this.buf.length;
+    this.len--;
+    return val;
+  }
 }
 
 const p0 = (num, length = 2) => num.toString().padStart(length, '0');
@@ -100,6 +124,20 @@ export function formatTime(ms) {
   seconds = seconds / 60;
   const m = Math.floor(seconds);
   return p0(m) + ':' + p0(s);
+}
+
+export function formatDuration(ms) {
+  let totalTenths = Math.round(ms / 100);
+  let sign = '';
+  if (totalTenths < 0) {
+    totalTenths = -totalTenths;
+    sign = '-';
+  }
+  const minutes = Math.floor(totalTenths / 600);
+  const rem = totalTenths % 600;
+  const seconds = Math.floor(rem / 10);
+  const tenths = rem % 10;
+  return `${sign}${p0(minutes, 2 - sign.length)}:${p0(seconds)}.${tenths}`;
 }
 
 export function formatOutput(...lines) {

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright 2026 StarSky919
+// SPDX-License-Identifier: GPL-3.0-only
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +17,6 @@ import {
 } from './utils.js';
 import StarryMidiVisualizer from '../index.js';
 
-const cwd = process.cwd();
 const cli = createCLI('smv');
 
 cli.version(StarryMidiVisualizer.VERSION);
@@ -50,18 +51,26 @@ cli.option('keyh', '-k <pixels> keyboard height (default: 156)', { transform: ch
 cli.option('line', '-l <hex> shows a colored line on keyboard', { transform: checkHexColor });
 cli.option('colormode', '-c <mode> note color based on \'channel\' or \'track\' (default: channel)', {
   transform(src) {
-    if (['track', 'channel'].includes(src.toLowerCase())) return src;
+    if (['track', 'channel'].includes(src.toLowerCase())) return src.toLowerCase();
     throw 'the value must be \'channel\' or \'track\'';
   },
 });
-cli.option('border', 'apply borders to notes and disable highlight');
+cli.option('border', 'apply borders to notes');
+cli.option('highlight', 'highlight active notes on keyboard');
 cli.option('notespeed', '-s <ratio> pixPerTick = vHeight / 2 / TPQN * <ratio> (default: 1)', { transform: checkNumber(0.05) });
 cli.option('starttime', '-t <seconds> set the start time offset (default: -1)', { transform: checkNumber() });
 cli.option('duration', '-d <seconds> set the cut duration', { transform: checkNumber(1) });
+cli.option('counter', 'show built-in counter overlay');
+cli.option('font', '<name> counter font family (default: monospace)');
+cli.option('fontfile', '<path> counter font file path', { transform: checkFile });
+cli.option('fontsize', '<pixels> counter font size (default: 60)', { transform: checkNumber(1) });
+cli.option('txcolor', '<hex> counter text color (default: 0xFFFFFF)', { transform: checkHexColor });
+cli.option('bdwidth', '<pixels> counter text border width (default: 2)', { transform: checkNumber(0) });
+cli.option('bdcolor', '<hex> counter text border color (default: 0x000000)', { transform: checkHexColor });
 
 cli.example('smv song.mid');
 cli.example('smv -r 2560x1440 -k 208 -s 1.5');
-cli.example('smv song.mid -b 0xC0C0C0 --border -o ../Videos/song.mp4');
+cli.example('smv song.mid -b 0xC0C0C0 --border --highlight --counter -o ../Videos/song.mp4');
 
 const { args, options } = await cli.parse();
 

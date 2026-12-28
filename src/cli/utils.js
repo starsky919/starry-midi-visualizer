@@ -1,3 +1,6 @@
+// Copyright 2026 StarSky919
+// SPDX-License-Identifier: GPL-3.0-only
+
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';

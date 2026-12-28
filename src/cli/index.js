@@ -1,3 +1,6 @@
+// Copyright 2026 StarSky919
+// SPDX-License-Identifier: GPL-3.0-only
+
 function unique(arr) {
   return Array.from(new Set(arr));
 }

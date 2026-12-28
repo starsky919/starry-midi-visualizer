@@ -1,17 +1,13 @@
 {
   "name": "starry-midi-visualizer",
   "version": "0.3.2",
-  "author": "StarSky919",
-  "repository": "https://github.com/StarSky919/starry-midi-visualizer",
+  "author": "starsky919",
+  "repository": "https://github.com/starsky919/starry-midi-visualizer",
   "license": "GPL-3.0",
   "type": "module",
   "main": "./src/index.js",
   "bin": {
-    "smv": "./src/cli/smv.js",
-    "smvc": "./src/cli/smvc.js"
-  },
-  "scripts": {
-    "render": "node --max-old-space-size=4096 ./src/cli/bin.js"
+    "smv": "./src/cli/smv.js"
   },
   "dependencies": {
     "canvas": "^3.0.1",

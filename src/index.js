@@ -1,11 +1,13 @@
+// Copyright 2026 StarSky919
+// SPDX-License-Identifier: GPL-3.0-only
+
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Writable } from 'node:stream';
 import ProgressBar from 'progress';
-import { sleep, search, formatTime, formatOutput } from './utils.js';
-import { Colors } from './components.js';
-import { parseMidi } from './midifile.js';
+import { sleep, formatTime, formatOutput } from './utils.js';
+import { parseMidi, tickToMsByIndex, msToTickByIndex } from './midifile.js';
 import { Renderer } from './renderer.js';
 
 const pkgPath = path.resolve(import.meta.dirname, '../package.json');
@@ -13,214 +15,8 @@ const { version } = JSON.parse(await fs.readFile(pkgPath));
 
 const barFormat = 'Progress: :pct% (:current of :total frames) Time spent: :time';
 
-class SMVBase {
-  fileLoaded = false;
-  size = 0;
-  tpqn = 0;
-  tempos = [];
-  trackCount = 0;
-  tracks = [];
-  noteCount = 0;
-  notes = [];
-  renderingNotes = [];
-  totalTicks = 0;
-  songTime = 0;
-  currentTime = 0;
-  firstPlay = true;
-  config;
-  renderer;
-
-  async loadFile(path) {
-    const file = await fs.readFile(path);
-    this.loadData(parseMidi(new Uint8Array(file)));
-  }
-
-  loadData({ size, tpqn, trackCount, tracks, noteCount }) {
-    this.size = size;
-    this.tpqn = tpqn;
-    this.trackCount = trackCount;
-    this.tracks = tracks;
-    this.noteCount = noteCount;
-    this.tracks.forEach(track => {
-      track.color = Colors[track.index % Colors.length];
-      track.tempoEvents.forEach(event => this.tempos.push(event));
-      track.notes.forEach(note => this.notes.push(note));
-    });
-    this.totalTicks = Math.max.apply(null, this.tracks.map(track => track.duration));
-
-    let currentTime = 0;
-    let lastEventBeats = 0;
-    this.tempos.sort((a, b) => a.tick - b.tick);
-    this.tempos.forEach((event, index) => {
-      const lastBPM = index > 0 ? this.tempos[index - 1].bpm : this.tempos[0].bpm;
-      const beats = event.tick / this.tpqn - lastEventBeats;
-      const elapsedSeconds = (60 / lastBPM) * beats;
-      event.time = elapsedSeconds + currentTime;
-      currentTime = event.time;
-      lastEventBeats += beats;
-    });
-
-    this.songTime = this.tickToSecond(this.totalTicks) * 1000;
-    this.fileLoaded = true;
-  }
-
-  tickToSecond(tick) {
-    const index = search(this.tempos, tick, 'tick');
-
-    if (index !== -1) {
-      const tempo = this.tempos[index];
-      const elapsedBeats = (tick - tempo.tick) / this.tpqn;
-      return tempo.time + (60 / tempo.bpm) * elapsedBeats;
-    } else {
-      const beats = tick / this.tpqn;
-      return (60 / 120) * beats;
-    }
-  }
-
-  secondToTick(second) {
-    const index = search(this.tempos, second, 'time');
-
-    if (index !== -1) {
-      const tempo = this.tempos[index];
-      const elapsedTime = second - tempo.time;
-      const elapsedBeats = elapsedTime / (60 / tempo.bpm);
-      return Math.round(tempo.tick + elapsedBeats * this.tpqn);
-    } else {
-      const beats = second / (60 / 120);
-      return Math.round(beats * this.tpqn);
-    }
-  }
-
-  get currentTick() {
-    return this.secondToTick(this.currentTime / 1000);
-  }
-}
-
-class Counter extends SMVBase {
-  static defaultConfig = {
-    resolution: [720, 60],
-    framerate: 60,
-    crf: 16,
-    align: 'left',
-    txcolor: '#FFFFFF',
-    bgcolor: '#A0A0A0',
-    bdwidth: 2,
-    bdcolor: '#252525',
-    starttime: -1,
-    duration: null,
-  };
-
-  constructor(config) {
-    super();
-    this.config = {
-      ...Counter.defaultConfig,
-      ...config,
-    };
-    this.renderer = new Renderer.Counter(this);
-  }
-
-  async render(filename) {
-    if (!this.fileLoaded) {
-      throw new Error('No file was loaded');
-    }
-
-    console.log('================');
-    console.log(`StarryMidiVisualizer.Counter ${version}`);
-
-    this.renderer.pixelsPerTick = this.renderer.height / 2 / this.tpqn * this.config.notespeed;
-    this.currentTime = this.config.starttime * 1000;
-    const maxTime = this.config.duration ? (this.currentTime + this.config.duration * 1000) : (this.songTime + 1000);
-
-    console.log(formatOutput(
-      `MIDI duration: ${formatTime(this.songTime)}\tTPQN: ${this.tpqn}`,
-      `Resolution: ${this.config.resolution.join('x')}\tFramerate: ${this.config.framerate}fps`,
-    ));
-    console.log('================');
-
-    console.log('Preprocessing notes...');
-    if (!this.firstPlay) this.notes.forEach(note => {
-      note.triggered = note.played = false;
-    });
-    this.notes.sort((a, b) => a.start - b.start);
-    this.renderingNotes = this.notes;
-    this.firstPlay = false;
-
-    const ffmpeg = spawn('ffmpeg', [
-      '-y', '-hide_banner',
-      '-f', 'rawvideo',
-      '-pix_fmt', 'rgba',
-      '-s', this.config.resolution.join('x'),
-      '-r', this.config.framerate,
-      '-i', '-',
-      '-pix_fmt', 'yuv420p',
-      '-crf', this.config.crf,
-      '-c:v', 'libx264',
-      filename,
-    ], { detached: true });
-
-    console.log('Rendering frames...');
-    let rendering = true;
-    process.on('SIGINT', () => rendering = false);
-    const startTime = Date.now();
-    const totalFrames = Math.ceil((maxTime - this.currentTime) / (1000 / this.config.framerate));
-    const renderProgress = new ProgressBar(barFormat, { total: totalFrames, stream: process.stdout });
-    const lastIndex = [0, 0];
-    let renderedFrames = 0;
-    while (renderedFrames < totalFrames) {
-      const result = await this.renderer.render(this.currentTick, this.renderingNotes, lastIndex);
-      ffmpeg.stdin.write(result);
-
-      this.currentTime += 1000 / this.config.framerate;
-      renderedFrames++;
-
-      const percent = Math.floor(renderedFrames / totalFrames * 1e4) / 1e2;
-      renderProgress.tick({
-        pct: percent.toFixed(2),
-        time: formatTime(Date.now() - startTime),
-      });
-      await sleep(0);
-      if (!rendering) break;
-    }
-    if (!renderProgress.complete) renderProgress.terminate();
-
-    console.log('Generating video...');
-     const startTime2 = Date.now();
-     const generateProgress = new ProgressBar(barFormat, { total: renderedFrames, stream: process.stdout });
-     let lastFrames;
-     ffmpeg.stderr.pipe(new Writable({
-       write(chunk, encoding, callback) {
-         const msg = chunk.toString();
-         if (msg.startsWith('frame')) {
-           const captures = /^frame=\s*(\d+)/.exec(msg);
-           if (captures) {
-             const frames = lastFrames = Number(captures[1]);
-             const percent = Math.floor(frames / renderedFrames * 1e4) / 1e2;
-             generateProgress.update(percent / 100, {
-               pct: percent.toFixed(2),
-               time: formatTime(Date.now() - startTime2),
-             });
-           }
-         }
-         callback();
-       },
-     }));
-     ffmpeg.stderr.on('end', () => {
-       if (lastFrames != renderedFrames) {
-         generateProgress.update(1, {
-           pct: '100.00',
-           time: formatTime(Date.now() - startTime2),
-         });
-       }
-       console.log(`Completed. Saved to '${filename}'`);
-     });
-    ffmpeg.stdin.end();
-  }
-}
-
-export class StarryMidiVisualizer extends SMVBase {
+export class StarryMidiVisualizer {
   static VERSION = version;
-
-  static Counter = Counter;
 
   static defaultConfig = {
     resolution: [1920, 1080],
@@ -229,21 +25,56 @@ export class StarryMidiVisualizer extends SMVBase {
     bgcolor: '#000000',
     keyh: 156,
     line: null,
-    colormode: 'channel',
+    colormode: 'track',
     border: false,
+    highlight: false,
     notespeed: 1,
     starttime: -1,
     duration: null,
+    counter: false,
+    font: 'monospace',
+    fontfile: null,
+    fontsize: 60,
+    txcolor: '#FFFFFF',
+    bdwidth: 2,
+    bdcolor: '#000000',
   };
 
   constructor(config) {
-    super();
     this.config = {
       ...StarryMidiVisualizer.defaultConfig,
       ...config,
     };
+    this.fileLoaded = false;
+    this.midiData = null;
+    this.songTime = 0;
+    this.currentTime = 0;
+    this.currentTick = 0;
+    this.lastTempoIndex = 0;
     this.renderer = new Renderer(this);
     this.renderer.initialize();
+  }
+
+  async loadFile(filePath) {
+    const file = await fs.readFile(filePath);
+    this.loadData(parseMidi(new Uint8Array(file)));
+  }
+
+  loadData(midiData) {
+    this.midiData = midiData;
+    this.songTime = tickToMsByIndex(this.midiData, this.midiData.maxTick, 0)[0];
+    this.fileLoaded = true;
+  }
+
+  setTime(ms) {
+    this.currentTime = ms;
+    const [tick, tempoIndex] = msToTickByIndex(this.midiData, this.currentTime, this.lastTempoIndex);
+    this.currentTick = tick;
+    this.lastTempoIndex = tempoIndex;
+  }
+
+  addTime(ms) {
+    this.setTime(this.currentTime + ms);
   }
 
   async render(filename) {
@@ -254,60 +85,74 @@ export class StarryMidiVisualizer extends SMVBase {
     console.log('================');
     console.log(`StarryMidiVisualizer ${version}`);
 
-    this.renderer.pixelsPerTick = this.renderer.height / 2 / this.tpqn * this.config.notespeed;
-    this.currentTime = this.config.starttime * 1000;
-    const maxTime = this.config.duration ? (this.currentTime + this.config.duration * 1000) : (this.songTime + 1000);
+    this.renderer.pixelsPerTick = this.renderer.height / 2 / this.midiData.division * this.config.notespeed;
+
+    const startTimeMs = this.config.starttime * 1000;
+    let totalTime = this.songTime - startTimeMs;
+    if (this.config.duration && this.config.duration > 0) {
+      totalTime = this.config.duration * 1000;
+    } else if (startTimeMs < 0) {
+      totalTime -= startTimeMs;
+    }
+
+    const frameStepMs = 1000 / this.config.framerate;
+    const totalFrames = Math.ceil(totalTime / frameStepMs);
 
     console.log(formatOutput(
-      `MIDI duration: ${formatTime(this.songTime)}\tTPQN: ${this.tpqn}`,
+      `MIDI duration: ${formatTime(this.songTime)}\tTPQN: ${this.midiData.division}`,
       `Resolution: ${this.config.resolution.join('x')}\tFramerate: ${this.config.framerate}fps`,
       `Note speed: ${this.config.notespeed}\tKeyboard height: ${this.config.keyh}px`,
     ));
     console.log('================');
 
-    console.log('Preprocessing notes...');
-    if (!this.firstPlay) this.notes.forEach(note => {
-      note.triggered = note.played = false;
-    });
-    this.notes.sort((a, b) => a.start - b.start);
-    this.renderingNotes[0] = this.notes.filter(note => !this.renderer.allKeys[note.keyCode].isBlack);
-    this.renderingNotes[1] = this.notes.filter(note => this.renderer.allKeys[note.keyCode].isBlack);
-    this.firstPlay = false;
+    for (let i = 0; i < 128; i++) {
+      const key = this.renderer.allKeys[i];
+      key.hitCursor = 0;
+      key.endCursor = 0;
+      key.pressed = false;
+    }
+    this.lastTempoIndex = 0;
+
+    if (this.renderer.counter.enable) {
+      this.renderer.counter.prepare(this.midiData, this.renderer.allKeys, startTimeMs, this.config.framerate);
+    }
+
+    this.setTime(startTimeMs);
 
     const ffmpeg = spawn('ffmpeg', [
       '-y',
       '-hide_banner',
-      '-f', 'image2pipe',
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgba',
       '-s', this.config.resolution.join('x'),
-      '-r', this.config.framerate,
+      '-r', String(this.config.framerate),
       '-i', '-',
       '-c:v', 'libx264',
+      '-preset', 'fast',
+      '-tune', 'zerolatency',
       '-pix_fmt', 'yuv420p',
-      '-crf', this.config.crf,
+      '-crf', String(this.config.crf),
       filename,
     ], { detached: true });
 
     console.log('Rendering frames...');
     let rendering = true;
-    process.on('SIGINT', () => rendering = false);
-    const startTime = Date.now();
-    const totalFrames = Math.ceil((maxTime - this.currentTime) / (1000 / this.config.framerate));
-    const renderProgress = new ProgressBar(barFormat, { total: totalFrames, stream: process.stdout });
-    const lastIndex = [0, 0];
-    let renderedFrames = 0;
-    while (renderedFrames < totalFrames) {
-      for (let n = 0; n < 2; n++) {
-        let i = lastIndex[n];
-        while (i < this.renderingNotes[n].length) {
-          if (!this.renderingNotes[n][i].played) break;
-          i++;
-        }
-        lastIndex[n] = i;
-      }
-      this.renderer.render(this.currentTick, this.renderingNotes, lastIndex);
-      ffmpeg.stdin.write(this.renderer.cav.toBuffer());
+    const onSigint = () => { rendering = false; };
+    process.on('SIGINT', onSigint);
 
-      this.currentTime += 1000 / this.config.framerate;
+    const startTime = Date.now();
+    const renderProgress = new ProgressBar(barFormat, { total: totalFrames, stream: process.stdout });
+    const frame = this.renderer.cav.toBuffer();
+    let renderedFrames = 0;
+
+    while (renderedFrames < totalFrames) {
+      this.renderer.render(renderedFrames, this.currentTick);
+
+      if (!ffmpeg.stdin.write(frame)) {
+        await new Promise(resolve => ffmpeg.stdin.once('drain', resolve));
+      }
+
+      this.addTime(frameStepMs);
       renderedFrames++;
 
       const percent = Math.floor(renderedFrames / totalFrames * 1e4) / 1e2;
@@ -318,36 +163,11 @@ export class StarryMidiVisualizer extends SMVBase {
       await sleep(0);
       if (!rendering) break;
     }
+
+    process.off('SIGINT', onSigint);
     if (!renderProgress.complete) renderProgress.terminate();
 
-    console.log('Generating video...');
-    const startTime2 = Date.now();
-    const generateProgress = new ProgressBar(barFormat, { total: renderedFrames, stream: process.stdout });
-    let lastFrames;
-    ffmpeg.stderr.pipe(new Writable({
-      write(chunk, encoding, callback) {
-        const msg = chunk.toString();
-        if (msg.startsWith('frame')) {
-          const captures = /^frame=\s*(\d+)/.exec(msg);
-          if (captures) {
-            const frames = lastFrames = Number(captures[1]);
-            const percent = Math.floor(frames / renderedFrames * 1e4) / 1e2;
-            generateProgress.update(percent / 100, {
-              pct: percent.toFixed(2),
-              time: formatTime(Date.now() - startTime2),
-            });
-          }
-        }
-        callback();
-      },
-    }));
     ffmpeg.stderr.on('end', () => {
-      if (lastFrames != renderedFrames) {
-        generateProgress.update(1, {
-          pct: '100.00',
-          time: formatTime(Date.now() - startTime2),
-        });
-      }
       console.log(`Completed. Saved to '${filename}'`);
     });
     ffmpeg.stdin.end();
